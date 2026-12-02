@@ -1353,9 +1353,17 @@ unreadable_reason() {
 }
 
 run_forget() {
+  local hourly keep=()
   log_line ""
   log_line "Removing old snapshots..."
+  # Hourly is off unless asked for. Without it, a destination backed up every
+  # hour keeps only the last run of each day: every run's forget drops the one
+  # before it, so "an hour ago" was never there to restore. The flag is left
+  # out entirely at 0, so a nightly configuration runs exactly as it did.
+  hourly="$(keep_value hourly 0)"
+  [ "$hourly" -gt 0 ] && keep+=(--keep-hourly "$hourly")
   restic_run forget \
+    "${keep[@]}" \
     --keep-daily "$(keep_value daily 7)" \
     --keep-weekly "$(keep_value weekly 4)" \
     --keep-monthly "$(keep_value monthly 12)" \

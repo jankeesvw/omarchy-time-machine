@@ -123,13 +123,26 @@ You only need `name` and `repository`. Everything else already has a sensible de
 |---|---|---|
 | `source` | your home folder | What gets backed up. A path, or a list of them: `["~", "/etc", "/srv/data"]`. If one is missing the backup stops rather than quietly taking half of it. |
 | `exclude_file` | `excludes.txt` next to your config | Things to skip. Caches, downloads, virtual machine images. Anything you can get back another way. |
-| `retention` | 7 daily, 4 weekly, 12 monthly, 3 yearly | How far back you can go. Older backups get thinned out rather than kept forever. |
+| `retention` | 7 daily, 4 weekly, 12 monthly, 3 yearly | How far back you can go. Older backups get thinned out rather than kept forever. Add `"hourly": 24` if you back up every hour, see below. |
 | `schedule` | none | When it runs. `"*-*-* 03:00:00"` is every night at three. Leave it out and this destination only runs when you press the button. |
 | `display_name` | the `name` | What the panel calls it. "The drive in my bag" reads better than `usb2`. |
 | `pre_command` | none | A command to wake the destination first. See below. |
 | `on_failure_command` | none | A command to run when a backup fails, if a red icon isn't enough. |
 
 Run `omarchy-time-machine install` again after changing a schedule.
+
+### Backing up every hour
+
+A schedule of `"hourly"` runs every hour, but the retention above only counts days and longer. Each run keeps the newest backup of the day and lets go of the one before it, so by evening you can go back to yesterday, not to before lunch. Ask for hours as well:
+
+```json
+{ "name": "usb",
+  "repository": "/run/media/you/backup/restic",
+  "schedule": "hourly",
+  "retention": { "hourly": 24 } }
+```
+
+That keeps the last backup of each of the past 24 hours, then thins out to one a day as usual. Like the other retention keys it can go in the top-level `retention` block or on one destination; hourly is off unless you set it.
 
 Run it once after updating past 1.1.0 as well, even if nothing changed. Timers written before that carried a `Requires=` on the backup service, which meant that stopping a running backup switched the timer off with it: the run you cancelled was the last one that was ever scheduled, and nothing said so. The units are rewritten and re-enabled by that command; until you run it, an already-stopped timer stays stopped.
 

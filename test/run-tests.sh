@@ -506,6 +506,31 @@ jq 'del(.destinations[].schedule)' "$CONFIG" > "$CONFIG.n" && mv "$CONFIG.n" "$C
 grep -qh "keep 2 daily, 1 weekly, 12 monthly, 3 yearly" "$XDG_STATE_HOME/omarchy-time-machine/logs/second/"*.log
 check $? "per-destination retention overrides key by key, not wholesale"
 
+# Hourly is off by default: the flag is not passed at all, so a nightly setup
+# hands restic exactly the policy it always did.
+! grep -qh "hourly" "$XDG_STATE_HOME/omarchy-time-machine/logs/second/"*.log
+check $? "hourly retention stays off unless configured"
+
+# With hourly set, backups an hour apart on the same day all survive forget.
+# Without it, each run's forget keeps only the newest of the day, so an hourly
+# schedule could never restore to "an hour ago". The earlier snapshots are
+# dated with restic's --time so the test does not have to wait for the clock.
+jq '(.destinations[] | select(.name == "second") | .retention.hourly) = 24' \
+  "$CONFIG" > "$CONFIG.n" && mv "$CONFIG.n" "$CONFIG"
+for ago in 3 2 1; do
+  echo "edit $ago" >> "$WORK/src/docs/note.txt"
+  RESTIC_PASSWORD=second-password restic -r "$WORK/repo-b" backup -q \
+    --time "$(date -d "-$ago hour" '+%Y-%m-%d %H:%M:%S')" "$WORK/src" >/dev/null 2>&1
+done
+echo "edit now" >> "$WORK/src/docs/note.txt"
+$CLI backup --dest second >/dev/null 2>&1
+grep -qh "keep 24 hourly, 2 daily" "$XDG_STATE_HOME/omarchy-time-machine/logs/second/"*.log
+check $? "hourly retention reaches restic's forget policy"
+# Distinct date-and-hour, so a run just after midnight counts the same.
+HOURS="$($CLI snapshots --dest second --json | jq -r '[.snapshots[].time | .[0:13]] | unique | length')"
+[ "${HOURS:-0}" -ge 4 ]
+check $? "hourly retention keeps one backup per hour, not one per day"
+
 # A destination pointing at nothing must not take the others down with it.
 jq '.destinations += [{name:"broken", repository:"/nonexistent/repo"}]' \
   "$CONFIG" > "$CONFIG.n" && mv "$CONFIG.n" "$CONFIG"
