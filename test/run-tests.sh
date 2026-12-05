@@ -653,6 +653,67 @@ cp "$WORK/config.bak" "$CONFIG"
 $CLI destinations --json | jq -e '.ok == true' >/dev/null 2>&1
 check $? "--json still gives the widget its machine-readable form"
 
+# --- clock format ----------------------------------------------------------
+#
+# 24-hour stays the default: it is what the table printed before, and it
+# matches the Omarchy clock. 12-hour is a config key, not the locale. The
+# digits below are taken from the stored timestamp as-is. Reformatting them
+# with date -d would apply the offset a second time, and the assertion would
+# then depend on the machine's zone.
+
+group "Clock format"
+
+STATUS="$XDG_STATE_HOME/omarchy-time-machine/status.json"
+mkdir -p "$(dirname "$STATUS")"
+rm -f "$XDG_STATE_HOME/omarchy-time-machine/progress-test.json"
+jq -n '{destinations:{test:{last_run:{finished_at:"2026-08-25T15:05:00+00:00", result:"ok"}}}}' > "$STATUS"
+
+OUT="$($CLI destinations 2>/dev/null)"
+grep -q '2026-08-25 15:05' <<<"$OUT" && ! grep -q 'PM' <<<"$OUT"
+check $? "the destinations table shows 15:05 when time_format is left out"
+
+$CLI status --json | jq -e '.time_format == null' >/dev/null 2>&1
+check $? "and status leaves the key null, so the panel keeps its own widget format"
+
+jq '.time_format = "12h"' "$CONFIG" > "$CONFIG.n" && mv "$CONFIG.n" "$CONFIG"
+OUT="$($CLI destinations 2>/dev/null)"
+grep -q '2026-08-25 3:05 PM' <<<"$OUT"
+check $? "time_format 12h shows 3:05 PM"
+
+$CLI status --json | jq -e '.time_format == "12h"' >/dev/null 2>&1
+check $? "and status reports 12h for the panel"
+
+jq '.destinations.test.last_run.finished_at = "2026-08-25T00:00:00+00:00"' "$STATUS" > "$STATUS.n" && mv "$STATUS.n" "$STATUS"
+OUT="$($CLI destinations 2>/dev/null)"
+grep -q '2026-08-25 12:00 AM' <<<"$OUT"
+check $? "midnight is 12:00 AM, not 0:00 AM"
+
+jq '.destinations.test.last_run.finished_at = "2026-08-25T12:00:00+00:00"' "$STATUS" > "$STATUS.n" && mv "$STATUS.n" "$STATUS"
+OUT="$($CLI destinations 2>/dev/null)"
+grep -q '2026-08-25 12:00 PM' <<<"$OUT"
+check $? "noon is 12:00 PM"
+
+jq '.destinations.test.last_run.finished_at = "2026-08-25T15:05:00+00:00"
+    | .destinations.test.last_run.result = "failed"' "$STATUS" > "$STATUS.n" && mv "$STATUS.n" "$STATUS"
+OUT="$($CLI destinations 2>/dev/null)"
+grep -q '2026-08-25 3:05 PM  FAILED' <<<"$OUT"
+check $? "a failed run keeps its marker after the clock time"
+
+jq '.time_format = "24h"' "$CONFIG" > "$CONFIG.n" && mv "$CONFIG.n" "$CONFIG"
+OUT="$($CLI destinations 2>/dev/null)"
+grep -q '2026-08-25 15:05  FAILED' <<<"$OUT" && ! grep -q 'PM' <<<"$OUT"
+check $? "time_format 24h shows 15:05"
+
+jq '.time_format = "12-hour"' "$CONFIG" > "$CONFIG.n" && mv "$CONFIG.n" "$CONFIG"
+OUT="$($CLI destinations 2>/dev/null)"
+grep -q '2026-08-25 15:05' <<<"$OUT" && ! grep -q 'PM' <<<"$OUT"
+check $? "anything else stays on the 24-hour clock"
+
+$CLI status --json | jq -e '.time_format == null' >/dev/null 2>&1
+check $? "and an unrecognised value is not reported as a format"
+
+cp "$WORK/config.bak" "$CONFIG"
+
 # --- a broken configuration ------------------------------------------------
 #
 # A config that exists but is wrong used to be indistinguishable from one that

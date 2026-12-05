@@ -37,8 +37,14 @@ Singleton {
   // set to 24-hour. Following the locale would make the two widgets disagree
   // on the same bar. Omarchy's convention is an explicit format string per
   // widget, so that is what this takes, with the clock's own default.
+  //
+  // config.json's time_format is the switch the command line can see too.
+  // "24h" and "12h" win over the widget string, so the panel and the
+  // destinations table cannot disagree. Left out, the widget string still
+  // applies to the panel alone.
   property string timeFormat: "HH:mm"
   property string dateFormat: "d MMM"
+  property string hourCycle: ""
 
 
   // --- status -------------------------------------------------------------
@@ -105,6 +111,8 @@ Singleton {
     root.unitsInstalled = payload.units_installed === true
     root.configInvalid = payload.invalid === true
     root.configError = payload.error ? String(payload.error) : ""
+    var cycle = payload.time_format
+    root.hourCycle = (cycle === "12h" || cycle === "24h") ? String(cycle) : ""
     root.destinations = payload.destinations || []
 
     root.loaded = true
@@ -560,21 +568,30 @@ Singleton {
     return years + (years === 1 ? " year ago" : " years ago")
   }
 
+  // "HH:mm" or "h:mm AP". time_format, when set, is the one both the panel
+  // and the destinations table follow. Otherwise the widget string stands.
+  function clockFormat() {
+    if (root.hourCycle === "12h") return "h:mm AP"
+    if (root.hourCycle === "24h") return "HH:mm"
+    return root.timeFormat
+  }
+
   function shortDate(value) {
     var date = parseTime(value)
     if (!date) return ""
-    return Qt.formatDateTime(date, root.dateFormat + " " + root.timeFormat)
+    return Qt.formatDateTime(date, root.dateFormat + " " + clockFormat())
   }
 
-  // "Today, 21:52" / "Yesterday, 03:09" / "24 Aug, 03:09" -- the menu-bar
-  // phrasing, where the day matters more than how many hours ago it was.
+  // "Today, 21:52" / "Yesterday, 03:09" / "24 Aug, 03:09" on a 24-hour clock,
+  // and "Today, 9:52 PM" when time_format is 12h. The menu-bar phrasing,
+  // where the day matters more than how many hours ago it was.
   function menuDate(value) {
     var date = parseTime(value)
     if (!date) return "Never"
 
     var now = new Date()
     var midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-    var time = Qt.formatDateTime(date, root.timeFormat)
+    var time = Qt.formatDateTime(date, clockFormat())
 
     // "Today" and "Yesterday" beat any date format for the two days you look
     // at most, which is why every calendar app does it.
