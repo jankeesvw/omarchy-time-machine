@@ -897,6 +897,60 @@ backup_in_flight() {
   systemctl --user --quiet is-active "omarchy-time-machine@$name.service" 2>/dev/null
 }
 
+# Clock times. Not the locale, on purpose: an en_US box would say "3:05 PM"
+# while the Omarchy clock beside the icon is 24-hour, and the two would
+# disagree. The clock's own convention is an explicit choice, so this is one
+# too. 24-hour is the default, which is what this table printed before the
+# key existed. 12h is opt-in. Anything else, including a missing key, stays
+# on 24-hour: a typo in a display setting must not retune the clock, and must
+# not fail a backup.
+#
+# Empty is distinct from "24h". The panel treats empty as "keep the widget's
+# own timeFormat from shell.json", which is how 12-hour used to be selected
+# for the panel alone. Once time_format is set, both sides follow it.
+configured_time_format() {
+  local value
+  value="$(jq -r 'if (.time_format | type) == "string" then .time_format else "" end' <<<"$CONFIG_JSON" 2>/dev/null)" || value=""
+  case "$value" in
+    12h|24h) printf '%s' "$value" ;;
+    *) printf '%s' "" ;;
+  esac
+}
+
+time_format() {
+  case "$(configured_time_format)" in
+    12h) printf '%s' "12h" ;;
+    *) printf '%s' "24h" ;;
+  esac
+}
+
+# The wall clock stored in the timestamp, not a conversion into this
+# machine's zone. finished_at comes from `date -Iseconds`, so the digits are
+# already local; slicing them is what the table has always done. Passing the
+# string through `date -d` would apply the offset a second time.
+format_clock_time() {
+  local iso="$1" cycle="${2:-24h}" date hour minute h12 ampm sliced
+  if [[ "$iso" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})[T[:space:]]([0-9]{2}):([0-9]{2}) ]]; then
+    date="${BASH_REMATCH[1]}"
+    hour="${BASH_REMATCH[2]}"
+    minute="${BASH_REMATCH[3]}"
+    if [ "$cycle" = "12h" ]; then
+      # 10# so 08 and 09 are not read as octal.
+      h12=$((10#$hour))
+      if [ "$h12" -lt 12 ]; then ampm="AM"; else ampm="PM"; fi
+      if [ "$h12" -eq 0 ]; then h12=12
+      elif [ "$h12" -gt 12 ]; then h12=$((h12 - 12))
+      fi
+      printf '%s %d:%s %s' "$date" "$h12" "$minute" "$ampm"
+      return 0
+    fi
+    printf '%s %s:%s' "$date" "$hour" "$minute"
+    return 0
+  fi
+  sliced="${iso/T/ }"
+  printf '%s' "${sliced:0:16}"
+}
+
 # Everything worth knowing about every destination, without touching one of
 # them. Reads the configuration, the local state and progress files, and asks
 # systemd whether a backup is running. All of that is local, so it answers
@@ -905,7 +959,9 @@ destinations_table() {
   load_config
 
   local status name label repo schedule last size snaps units running
+  local cycle finished result
   status="$(load_status)"
+  cycle="$(time_format)"
 
   units="no"
   readable_file "$SYSTEMD_DIR/omarchy-time-machine@.service" && units="yes"
@@ -931,12 +987,17 @@ destinations_table() {
     if [ "$running" = "true" ]; then
       last="running..."
     else
-      last="$(jq -r --arg n "$name" '
-        .destinations[$n].last_run // {} |
-        if .finished_at then
-          (.finished_at | sub("T"; " ") | .[0:16]) + (if .result == "failed" then "  FAILED" else "" end)
-        else "never" end' <<<"$status" 2>/dev/null)"
-      [ -n "$last" ] || last="never"
+      finished=""
+      result=""
+      IFS=$'\t' read -r finished result < <(jq -r --arg n "$name" '
+        .destinations[$n].last_run // {}
+        | [(.finished_at // ""), (.result // "")] | @tsv' <<<"$status" 2>/dev/null) || true
+      if [ -n "$finished" ]; then
+        last="$(format_clock_time "$finished" "$cycle")"
+        [ "$result" = "failed" ] && last="$last  FAILED"
+      else
+        last="never"
+      fi
     fi
 
     # Truncate rather than wrap: a table that reflows is harder to scan than
@@ -1049,7 +1110,10 @@ cmd_status() {
   done < <(cfg '.destinations[].name')
 
   jq -nc --argjson d "$out" --argjson installed "$installed" \
-    '{ok:true, configured:true, invalid:false, units_installed:$installed, destinations:$d}'
+    --arg time_format "$(configured_time_format)" \
+    '{ok:true, configured:true, invalid:false, units_installed:$installed,
+      time_format:(if $time_format == "" then null else $time_format end),
+      destinations:$d}'
 }
 
 cmd_init() {

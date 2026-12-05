@@ -128,12 +128,15 @@ You only need `name` and `repository`. Everything else already has a sensible de
 | `display_name` | the `name` | What the panel calls it. "The drive in my bag" reads better than `usb2`. |
 | `pre_command` | none | A command to wake the destination first. See below. |
 | `on_failure_command` | none | A command to run when a backup fails, if a red icon isn't enough. |
+| `time_format` | `24h` | How a time of day is written, in the panel and in `destinations`. `12h` is 3:05 PM. Left out, or set to anything else, it stays 24-hour, the same clock as the Omarchy clock beside the icon. |
 
 Run `omarchy-time-machine install` again after changing a schedule.
 
 Run it once after updating past 1.1.0 as well, even if nothing changed. Timers written before that carried a `Requires=` on the backup service, which meant that stopping a running backup switched the timer off with it: the run you cancelled was the last one that was ever scheduled, and nothing said so. The units are rewritten and re-enabled by that command; until you run it, an already-stopped timer stays stopped.
 
-Times show on a 24-hour clock, to match the Omarchy clock next to it. If you'd rather have AM and PM, that's a setting on the widget in `shell.json`:
+Times show on a 24-hour clock, to match the Omarchy clock next to it. Set `time_format` to `12h` and the panel and `omarchy-time-machine destinations` both switch to AM/PM. That is the setting both of them follow.
+
+The panel also still reads a format string from the widget in `shell.json`, which is Omarchy's usual way to set a widget's clock. It applies only when `time_format` is left out; once `time_format` is set, it wins.
 
 ```json
 { "id": "jankeesvw.time-machine", "timeFormat": "h:mm AP" }
