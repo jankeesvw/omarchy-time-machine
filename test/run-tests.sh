@@ -527,6 +527,48 @@ grep -q 'Ignoring retention.last' "$(newest_log)" \
   && ! grep -q "within 2" "$(newest_log)"
 check $? "malformed optional retention values are skipped and logged"
 
+# "retention": false is for repositories that refuse deletes (rest-server
+# --append-only): forget would fail on every run, so it is not attempted, and
+# every snapshot stays. A change to the source between the runs makes the
+# second one a real snapshot rather than one skipped as unchanged.
+jq '.destinations[1].retention = false' "$CONFIG" > "$CONFIG.n" && mv "$CONFIG.n" "$CONFIG"
+BEFORE="$($CLI snapshots --dest second --json | jq '.snapshots | length')"
+echo "retention off" > "$WORK/src/docs/retention-off.txt"
+$CLI backup --dest second >/dev/null 2>&1
+check $? "a destination with retention off backs up"
+rm -f -- "$WORK/src/docs/retention-off.txt"
+grep -q 'Retention is off for this destination' "$(newest_log)" \
+  && ! grep -q 'Removing old snapshots' "$(newest_log)" \
+  && ! grep -q 'keep 2 daily' "$(newest_log)"
+check $? "retention false skips forget entirely"
+[ "$($CLI snapshots --dest second --json | jq '.snapshots | length')" -eq $((BEFORE + 1)) ]
+check $? "retention false keeps every snapshot"
+
+# Global false applies where a destination says nothing; a destination's own
+# retention object still wins over it.
+jq '.retention = false | del(.destinations[1].retention)' "$CONFIG" > "$CONFIG.n" && mv "$CONFIG.n" "$CONFIG"
+$CLI backup --dest second >/dev/null 2>&1
+grep -q 'Retention is off for this destination' "$(newest_log)"
+check $? "a global retention false applies to destinations without their own"
+jq '.destinations[1].retention = {daily:5}' "$CONFIG" > "$CONFIG.n" && mv "$CONFIG.n" "$CONFIG"
+$CLI backup --dest second >/dev/null 2>&1
+grep -q 'keep 5 daily' "$(newest_log)" && ! grep -q 'Retention is off' "$(newest_log)"
+check $? "a destination's retention object overrides a global false"
+
+# snapshot_limit bounds how many snapshots are read, for the restore browser
+# and the count in the panel. Nonsense falls back to the default, not to zero.
+COUNT="$($CLI snapshots --dest second --json | jq '.snapshots | length')"
+jq '.destinations[1].snapshot_limit = 1' "$CONFIG" > "$CONFIG.n" && mv "$CONFIG.n" "$CONFIG"
+[ "$COUNT" -ge 2 ] && [ "$($CLI snapshots --dest second --json | jq '.snapshots | length')" -eq 1 ]
+check $? "snapshot_limit caps the snapshot list"
+jq '.destinations[1].snapshot_limit = "lots"' "$CONFIG" > "$CONFIG.n" && mv "$CONFIG.n" "$CONFIG"
+[ "$($CLI snapshots --dest second --json | jq '.snapshots | length')" -eq "$COUNT" ]
+check $? "a malformed snapshot_limit falls back to the default"
+jq '.snapshot_limit = 1 | del(.destinations[1].snapshot_limit)' "$CONFIG" > "$CONFIG.n" && mv "$CONFIG.n" "$CONFIG"
+[ "$($CLI snapshots --dest second --json | jq '.snapshots | length')" -eq 1 ]
+check $? "a global snapshot_limit applies to destinations without their own"
+jq 'del(.snapshot_limit) | del(.retention)' "$CONFIG" > "$CONFIG.n" && mv "$CONFIG.n" "$CONFIG"
+
 # A destination pointing at nothing must not take the others down with it.
 jq '.destinations += [{name:"broken", repository:"/nonexistent/repo"}]' \
   "$CONFIG" > "$CONFIG.n" && mv "$CONFIG.n" "$CONFIG"

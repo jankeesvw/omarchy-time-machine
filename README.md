@@ -123,7 +123,8 @@ You only need `name` and `repository`. Everything else already has a sensible de
 |---|---|---|
 | `source` | your home folder | What gets backed up. A path, or a list of them: `["~", "/etc", "/srv/data"]`. If one is missing the backup stops rather than quietly taking half of it. |
 | `exclude_file` | `excludes.txt` next to your config | Things to skip. Caches, downloads, virtual machine images. Anything you can get back another way. |
-| `retention` | 7 daily, 4 weekly, 12 monthly, 3 yearly | How far back you can go. Older backups get thinned out rather than kept forever. Optional extra keys keep intra-day backups too: `hourly` and `last` are counts, `within` is a duration such as `"2d"` (everything from the last two days). |
+| `retention` | 7 daily, 4 weekly, 12 monthly, 3 yearly | How far back you can go. Older backups get thinned out rather than kept forever. Optional extra keys keep intra-day backups too: `hourly` and `last` are counts, `within` is a duration such as `"2d"` (everything from the last two days). Set it to `false` to keep every backup; see below. |
+| `snapshot_limit` | 200 | How many backups the restore browser can reach, newest first. Raise it (up to 10000) when you keep more than that. |
 | `schedule` | none | When it runs. `"*-*-* 03:00:00"` is every night at three. Leave it out and this destination only runs when you press the button. |
 | `display_name` | the `name` | What the panel calls it. "The drive in my bag" reads better than `usb2`. |
 | `pre_command` | none | A command to wake the destination first. See below. |
@@ -150,6 +151,19 @@ A drive that has to be mounted, a NAS that goes to sleep. Without a nudge the ba
 ```
 
 Whatever you put there runs first, every time. Keep it quick, and make sure it's harmless to run when the destination is already awake.
+
+### If your destination won't let you delete
+
+Some servers refuse to delete anything, on purpose: a rest-server started with `--append-only`, a bucket with object lock. That way a stolen laptop can't wipe its own history. Thinning out old backups can't work there, and trying fails on every run. Turn it off for that destination:
+
+```json
+{ "name": "nas",
+  "repository": "rest:http://nas:8000/me/",
+  "retention": false,
+  "snapshot_limit": 2000 }
+```
+
+Every backup stays, and pruning becomes something you do by hand on the server when you decide to. `snapshot_limit` keeps the older ones reachable from the restore browser; the default of 200 is only about a week of hourly backups.
 
 ## If something goes wrong
 

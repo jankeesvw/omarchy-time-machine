@@ -64,13 +64,20 @@ LS_ENTRY_CAP=500
 # the read itself. LS_LINE_CAP sits well above LS_ENTRY_CAP so sorting still
 # has a pool to sort, and truncated stays honest either way.
 LS_LINE_CAP=5000
+# The default for `snapshot_limit`. A destination may raise it: a repository
+# that is never pruned -- an append-only server -- outgrows 200 within days of
+# hourly runs, and the restore browser would then only reach back that far.
 SNAPSHOT_CAP=200
+SNAPSHOT_CAP_MAX=10000
 # And a ceiling on the bytes, because the two above only bound how many things
 # restic hands back, never how large any one of them is. A single `ls --json`
 # line carries a path, and a single snapshot object carries its paths and its
 # summary, so either can be arbitrarily large no matter how few there are.
 LS_BYTE_CAP=$((8 * 1024 * 1024))
 SNAPSHOT_BYTE_CAP=$((4 * 1024 * 1024))
+# Per snapshot allowed when snapshot_limit raises the count, so the byte
+# ceiling grows with it instead of cutting a long list short.
+SNAPSHOT_BYTES_EACH=$((16 * 1024))
 LOCKS_BYTE_CAP=$((1 * 1024 * 1024))
 PROGRESS_INTERVAL_MS=500
 STALE_PROGRESS_SECONDS=10
@@ -1089,8 +1096,10 @@ cmd_snapshots() {
   # A retention policy keeps this in the tens, so --latest is a ceiling rather
   # than a limit anybody meets. It is here because "the repository decides how
   # much memory this costs" is the wrong default, not because the number bites.
-  out="$(restic_run snapshots --json --latest "$SNAPSHOT_CAP" 2>/dev/null | head -c "$((SNAPSHOT_BYTE_CAP + 1))")"
-  if over_byte_cap "$out" "$SNAPSHOT_BYTE_CAP"; then
+  # A repository that is never pruned does reach it; snapshot_limit raises it.
+  snapshot_limit
+  out="$(restic_run snapshots --json --latest "$SNAP_LIMIT" 2>/dev/null | head -c "$((SNAP_BYTES + 1))")"
+  if over_byte_cap "$out" "$SNAP_BYTES"; then
     jq -nc '{ok:false, error:"snapshot list too large to read safely", snapshots:[]}'; return 0
   fi
   [ -n "$out" ] || { jq -nc '{ok:false, error:"could not read snapshots", snapshots:[]}'; return 0; }
@@ -1390,8 +1399,42 @@ unreadable_reason() {
   fi
 }
 
+# `"retention": false` keeps every snapshot: no forget, no prune. It is for
+# repositories that refuse deletes anyway -- rest-server --append-only, object
+# lock -- where forget fails on every run and the log fills with errors that
+# mean nothing. A destination's own `retention` wins over the global one,
+# whether it is false or an object.
+retention_disabled() {
+  local value
+  value="$(jq -r 'if has("retention") then (.retention == false | tostring) else "" end' <<<"$DEST_JSON" 2>/dev/null)"
+  [ -n "$value" ] || value="$(jq -r '.retention == false | tostring' <<<"$CONFIG_JSON" 2>/dev/null)"
+  [ "$value" = "true" ]
+}
+
+# How many snapshots to read, per destination, then globally, then the
+# default. Sets SNAP_LIMIT and SNAP_BYTES rather than printing them, so that
+# callers in the main shell and in command substitutions agree.
+SNAP_LIMIT="$SNAPSHOT_CAP"
+SNAP_BYTES="$SNAPSHOT_BYTE_CAP"
+snapshot_limit() {
+  local value
+  value="$(jq -r '.snapshot_limit // empty' <<<"$DEST_JSON" 2>/dev/null)"
+  [ -n "$value" ] || value="$(jq -r '.snapshot_limit // empty' <<<"$CONFIG_JSON" 2>/dev/null)"
+  SNAP_LIMIT="$(number_or "$value" "$SNAPSHOT_CAP")"
+  [ "$SNAP_LIMIT" -ge 1 ] || SNAP_LIMIT="$SNAPSHOT_CAP"
+  [ "$SNAP_LIMIT" -le "$SNAPSHOT_CAP_MAX" ] || SNAP_LIMIT="$SNAPSHOT_CAP_MAX"
+  SNAP_BYTES="$SNAPSHOT_BYTE_CAP"
+  [ $((SNAP_LIMIT * SNAPSHOT_BYTES_EACH)) -le "$SNAP_BYTES" ] ||
+    SNAP_BYTES=$((SNAP_LIMIT * SNAPSHOT_BYTES_EACH))
+  return 0
+}
+
 run_forget() {
   log_line ""
+  if retention_disabled; then
+    log_line "Retention is off for this destination: keeping every snapshot."
+    return 0
+  fi
   log_line "Removing old snapshots..."
   optional_keep_flags
   restic_run forget \
@@ -1478,7 +1521,8 @@ record_status() {
     # rather than after. Without --latest this asked the repository for every
     # snapshot it had, purely to count them. A cut stream makes jq fail, and
     # number_or turns that into null, which is what the field means anyway.
-    snapshot_count="$(number_or "$(restic_run snapshots --json --latest "$SNAPSHOT_CAP" 2>/dev/null | head -c "$((SNAPSHOT_BYTE_CAP + 1))" | jq -r 'length' 2>/dev/null)" null)"
+    snapshot_limit
+    snapshot_count="$(number_or "$(restic_run snapshots --json --latest "$SNAP_LIMIT" 2>/dev/null | head -c "$((SNAP_BYTES + 1))" | jq -r 'length' 2>/dev/null)" null)"
     repo_size="$(number_or "$(restic_run stats --mode raw-data --json 2>/dev/null | head -c "$((SNAPSHOT_BYTE_CAP + 1))" | jq -r '.total_size // empty' 2>/dev/null)" null)"
   fi
 
